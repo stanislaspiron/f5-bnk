@@ -1,25 +1,21 @@
 # BNK 2.4.3 Host with Argo CD
 
-This workflow is for a fresh BNK install on the existing lab cluster. FLO, the CNE core and `lab-bnk-gw` all use the existing `f5-bnk` namespace. This is the [lab layout](../03-bnk/02-namespaces.md): F5's clean-install example uses separate core and instance namespaces, and co-location is unverified for 2.4.3. The workflow does not adopt an existing Helm release or migrate an existing BNK install.
+This workflow is for a fresh BNK install on the existing lab cluster. One `kubectl apply` starts Argo CD autosync for the `f5-bnk` namespace and cert-manager in its own `cert-manager` namespace. FLO, the CNE core and `lab-bnk-gw` all use `f5-bnk`. This is the [lab layout](../03-bnk/02-namespaces.md): F5's clean-install example uses separate core and instance namespaces, and co-location is unverified for 2.4.3. The workflow does not adopt an existing Helm release or migrate an existing BNK install.
 
-Argo CD owns the FLO chart resources, the two Multus attachments, the two OpenTelemetry `Certificate` resources, the `CNEInstance` and the `GatewayClass`. FLO owns the CNE core and instance workloads it creates. cert-manager owns the resulting TLS Secrets. Keep the Applications on **manual sync without prune**. An Argo sync can finish before FLO has reconciled a custom resource or the APIs it installs are ready.
+The namespace Application owns the `f5-bnk` Namespace; the cert-manager Application installs the cert-manager chart and its CRDs. These are the only Applications with **automated sync, with self-heal and without prune**. Foundation (Multus attachments and OpenTelemetry Certificates), FLO, CNE instance and GatewayClass remain on **manual sync without prune**. FLO owns the CNE core and instance workloads it creates, and cert-manager writes the resulting TLS Secrets. An Argo sync can finish before FLO has reconciled a custom resource or the APIs it installs are ready.
 
-## 0. Prepare the cluster and credentials
+## Prepare the cluster and Argo CD
 
 - Complete the [2.4.3 platform and sizing checks](../01-requirements/README.md). Use Kubernetes 1.35 for Host, Calico as the primary CNI, Multus with its `NetworkAttachmentDefinition` CRD, and the macvlan plugin. Configure the OS and host networking outside Argo: verify the two parent interfaces, VLANs and MTU on every eligible TMM node. Whole-cluster mode uses a DaemonSet. Have a working RWX storage class (for example, the lab's [NFS provisioner](../01-requirements/04-nfs-storageClass.md)).
-- Have an existing, active `f5-bnk` namespace, working [cert-manager](../03-bnk/05-cert-manager.md) and a `Ready` [ClusterIssuer named `bnk-intermediate-ca`](../03-bnk/06-certificate-autority.md). If Gateway API CRDs already exist, check the required **v1.4.1 experimental or later** bundle before deploying the instance; FLO leaves existing Gateway API CRDs in place. If absent, let FLO install them and verify discovery before syncing GatewayClass.
-- Bootstrap Argo CD separately; it must manage the same cluster (`in-cluster`). Use an Argo CD version that supports Helm OCI sources and `helm.valuesObject`; check its bundled Helm against F5's Helm recommendation and the selected chart. Provide a dedicated AppProject (example name `bnk-lab`) that allows your Git URL and `repo.f5.com/charts`, the `in-cluster` destination in `f5-bnk`, and the cluster-scoped kinds from the reviewed FLO chart plus `gateway.networking.k8s.io/GatewayClass`. The Argo controller must have matching Kubernetes permissions. Check for existing owners of the chart resources, network attachments, Certificates and GatewayClass before proceeding.
-- Register the Git repository and **separately** register `repo.f5.com/charts` in Argo CD as `type: helm` with OCI enabled. Provision the FAR repository credential via approved secret integration or the protected Argo CD repository settings; use the FAR auth identity from [F5's registry procedure](../03-bnk/07-far.md). Keep TLS verification enabled. These credentials let repo-server fetch the chart. Kubernetes also needs the independently provisioned image pull Secret `far-pull-secret` in `f5-bnk` for FLO and its operands. Use approved secret provisioning; a Helm registry login does not create this Secret. Ensure repo-server, nodes and FLO can reach their respective Git and FAR endpoints.
-- Obtain the MyF5 license JWT separately. For connected licensing, the CWC needs HTTPS egress to F5's licensing service. Artifact Registry credentials and the license JWT are different inputs.
+- Have Argo CD installed and managing this cluster (`in-cluster`). Use an Argo CD version that supports Helm OCI sources and `helm.valuesObject`; check its bundled Helm against the selected charts and F5's Helm recommendation. Before bootstrap, configure the dedicated AppProject (example: `bnk-lab`) to allow your Git URL and `quay.io/jetstack/charts`, the `in-cluster` destinations `f5-bnk` and `cert-manager`, and the cluster-scoped resources the apps create: core `Namespace`, `apiextensions.k8s.io/CustomResourceDefinition`, `rbac.authorization.k8s.io/ClusterRole` and `ClusterRoleBinding`, and `admissionregistration.k8s.io/MutatingWebhookConfiguration` and `ValidatingWebhookConfiguration`. The controller needs matching Kubernetes permissions. Before the later manual phases, also allow `repo.f5.com/charts`, the cluster-scoped kinds in the reviewed FLO chart, and `gateway.networking.k8s.io/GatewayClass`.
+- Register the Git repository. Register `quay.io/jetstack/charts` as a public `type: helm` repository with OCI enabled (`enableOCI: "true"`); leave the `oci://` prefix out of the Argo repository URL. Repo-server needs access to Git and Quay, and nodes need access to the chart's images on Quay.
+- Check ownership before applying the bootstrap. Reuse a compatible [existing cert-manager installation](../03-bnk/05-cert-manager.md), including its CRDs, rather than installing a second copy. If cert-manager or the `f5-bnk` Namespace is already managed elsewhere, omit its Application from a local copy of `bootstrap.yaml` and leave it with its current owner. The two bootstrap apps reject resources tracked by another Argo Application; that check does not detect every Helm or other external owner.
+- If Gateway API CRDs already exist, check for the required **v1.4.1 experimental or later** bundle before deploying the instance; FLO leaves existing Gateway API CRDs in place. If absent, let FLO install them and verify discovery before syncing GatewayClass.
 
-Verify the context before running any of the following commands. Use the Argo CLI connected to the intended Argo CD installation and `kubectl` on the lab context. The output of `kubectl get secret ... -o name` below contains names only.
+Verify the context before running any of the following commands. Point `kubectl` and `cmctl` at the lab context and use the Argo CLI connected to the intended Argo CD installation.
 
 ```bash
 kubectl config current-context
-kubectl get namespace f5-bnk
-kubectl wait --for=condition=Ready clusterissuer/bnk-intermediate-ca --timeout=120s
-kubectl wait --for=condition=Established crd/network-attachment-definitions.k8s.cni.cncf.io --timeout=120s
-kubectl -n f5-bnk get secret far-pull-secret -o name
 ```
 
 ## Render the deployment bundle offline
@@ -36,16 +32,41 @@ kubectl -n f5-bnk get secret far-pull-secret -o name
    ```
 
    The renderer requires exactly one matching `releases[]` record and one valid chart version each for `charts/f5-lifecycle-operator` and `utils/f5-cert-gen` in that record. It records the selected versions and the SHA-256 of the input YAML in `release-lock.json`. The hash identifies the operator-verified input; the renderer does not authenticate the artifact. The FLO Application's `targetRevision` and the CNEInstance's `manifestVersion` come from that selection. No registry or cluster access is needed to render.
-4. Review and put the generated resources at `2.4.3/04-argocd/rendered/` in the Git revision Argo will read. Use a protected deployment branch, or publish the resource directories first and point the bootstrap Applications at that resource commit. The Applications can be bootstrapped from local files; they are not an app-of-apps. `--output` can render to a different fresh local directory for review, but does not change the Git paths. The renderer refuses to overwrite an existing bundle; use a fresh directory for a re-render and only replace the reviewed bundle after success.
+4. Review and publish the generated resource directories at `2.4.3/04-argocd/rendered/` in the Git revision Argo will read. Use a protected deployment branch, or publish the resource directories first and point the rendered Applications at that resource commit. In particular, Argo must be able to read `00-namespace/` before bootstrap. Apply the Application files from the local render. `--output` can render to a different fresh local directory for review, but does not change the Git paths. The renderer refuses to overwrite an existing bundle; use a fresh directory for a re-render and only replace the reviewed bundle after success.
 
 | Generated path (under `rendered/`) | Role |
 | --- | --- |
+| `bootstrap.yaml` | Two autosync Applications: `bnk-243-namespace` and `cert-manager` |
+| `00-namespace/namespace.yaml` | The `f5-bnk` Namespace, synced by `bnk-243-namespace` |
 | `applications/01-foundation.yaml` → `01-foundation/` | Two macvlan attachments and two OpenTelemetry Certificates |
 | `applications/02-flo.yaml` | FLO Helm OCI source with lab overrides inline; no chart archive in Git |
 | `applications/03-cne-instance.yaml` → `03-cne-instance/` | Whole-cluster BNK Host instance with Gateway API enabled |
 | `applications/05-gatewayclass.yaml` → `05-gatewayclass/` | Cluster-scoped GatewayClass |
 
-Keep the original FAR key, registry configuration, pull-secret payloads, CWC private keys, license JWT and disconnected activation files outside Git and outside `rendered/`. The generated BNK resources contain Secret **names** only. With the verified release inputs unavailable here, there is no pre-generated pinned bundle in the guide.
+Keep the original FAR key, registry configuration, pull-secret payloads, CWC private keys, license JWT and disconnected activation files outside Git and outside `rendered/`. The generated BNK resources contain Secret **names** only. The guide does not ship a pre-generated bundle.
+
+## 0. Bootstrap the namespace and cert-manager
+
+From the repository root, after rendering and publishing the Git sources:
+
+```bash
+kubectl apply -f 2.4.3/04-argocd/rendered/bootstrap.yaml
+```
+
+The two Applications reconcile independently. The namespace app only syncs `f5-bnk`. The cert-manager app creates its `cert-manager` namespace if missing (`CreateNamespace=true`) and installs the public chart at `v1.22.0` with `crds.enabled=true`. It uses server-side apply for the CRDs and keeps leader-election resources in `cert-manager`. No issuer, Certificate or other BNK Application is applied by this command.
+
+The apply submits the Applications. Wait for reconciliation and check the cert-manager admission path **before creating any issuer or Certificate**, including the lab's signing Certificate. This workflow uses `cmctl` in place of the chart's Helm post-install check, so the operator verifies that a server-side dry-run Certificate can reach the webhook. Skip the Argo wait for any Application you omitted because it is already managed elsewhere.
+
+```bash
+argocd app wait bnk-243-namespace --sync --health --timeout 300
+argocd app wait cert-manager --sync --health --timeout 300
+kubectl wait --for=jsonpath='{.status.phase}'=Active namespace/f5-bnk namespace/cert-manager --timeout=300s
+kubectl wait --for=condition=Established crd/certificates.cert-manager.io \
+  crd/certificaterequests.cert-manager.io crd/clusterissuers.cert-manager.io --timeout=300s
+cmctl check api --wait=5m
+```
+
+Once the checks pass, follow the [lab CA procedure](../03-bnk/06-certificate-autority.md) to create `bnk-intermediate-ca` if needed. Foundation requires that ClusterIssuer to be `Ready`.
 
 ## Sync one phase at a time
 
@@ -57,17 +78,25 @@ apps=2.4.3/04-argocd/rendered/applications
 
 ### 1. Foundation
 
+Confirm no other tool or Argo Application owns the two attachments and two Certificates. Recheck the cert-manager API and wait for the issuer and Multus CRD before syncing foundation.
+
 ```bash
-kubectl apply -f "$apps/01-foundation.yaml"
-argocd app sync bnk-243-foundation
-kubectl -n f5-bnk get network-attachment-definitions external-net internal-net
+cmctl check api --wait=5m &&
+kubectl wait --for=condition=Ready clusterissuer/bnk-intermediate-ca --timeout=120s &&
+kubectl wait --for=condition=Established crd/network-attachment-definitions.k8s.cni.cncf.io --timeout=120s &&
+kubectl apply -f "$apps/01-foundation.yaml" &&
+argocd app sync bnk-243-foundation &&
+kubectl -n f5-bnk get network-attachment-definitions external-net internal-net &&
 kubectl -n f5-bnk wait --for=condition=Ready certificate/external-otelsvr \
   certificate/external-f5ingotelsvr --timeout=300s
 ```
 
 ### 2. FLO and CWC TLS prerequisites
 
+Register `repo.f5.com/charts` separately as `type: helm` with OCI enabled and TLS verification on. Configure repository access and provision the independent `far-pull-secret` in `f5-bnk` using the [FAR procedure](../03-bnk/07-far.md) and approved secret tooling. Ensure repo-server, nodes and FLO can reach their respective FAR endpoints. Review the chart's resource owners and confirm it does not redeclare the Namespace or cert-manager resources already managed by bootstrap.
+
 ```bash
+kubectl -n f5-bnk get secret far-pull-secret -o name
 kubectl apply -f "$apps/02-flo.yaml"
 argocd app sync f5-lifecycle-operator
 kubectl -n f5-bnk rollout status deployment/f5-lifecycle-operator --timeout=300s
@@ -98,14 +127,14 @@ Check that FLO reconciled the instance, the CNE core and instance workloads are 
 
 ### 4. License (local operator step)
 
-Generate `f5-cne-cluster-license.yaml` locally using the [license manifest](../03-bnk/12a-licensing.md#apply-the-connected-license). Never copy it to `rendered/` or commit it: the JWT is in `spec.jwt`. For **first-time creation**, use the verified lab context and CWC namespace. Restrict read access to the `License` resource and avoid logging or exporting it.
+Obtain the MyF5 license JWT separately from FAR credentials. For connected licensing, the CWC needs HTTPS egress to F5's licensing service. Generate `f5-cne-cluster-license.yaml` locally using the [license manifest](../03-bnk/12a-licensing.md#apply-the-connected-license). Never copy it to `rendered/` or commit it: the JWT is in `spec.jwt`. For **first-time creation**, use the verified lab context and CWC namespace. Restrict read access to the `License` resource and avoid logging or exporting it.
 
 ```bash
 kubectl --context "${LAB_KUBE_CONTEXT:?Set the verified lab context}" -n f5-bnk create -f f5-cne-cluster-license.yaml
 kubectl --context "$LAB_KUBE_CONTEXT" -n f5-bnk get license.k8s.f5net.com f5-cne-cluster-license
 ```
 
-Wait for `STATE` to be `Active` before moving on. If the CR already exists, check its state and use F5's lifecycle procedure for any update. For disconnected mode, set `operationMode: disconnected` in the manifest and complete [F5's manual activation workflow](https://clouddocs.f5.com/bigip-next-for-kubernetes/latest/install/bnk-host-self-managed-flo/install/license-your-cluster-flo.html#disconnected-mode-only-license-your-cluster-manually) with `f5-bnk` and the actual CWC service DNS name. The License resource is outside the four Applications.
+Wait for `STATE` to be `Active` before moving on. If the CR already exists, check its state and use F5's lifecycle procedure for any update. For disconnected mode, set `operationMode: disconnected` in the manifest and complete [F5's manual activation workflow](https://clouddocs.f5.com/bigip-next-for-kubernetes/latest/install/bnk-host-self-managed-flo/install/license-your-cluster-flo.html#disconnected-mode-only-license-your-cluster-manually) with `f5-bnk` and the actual CWC service DNS name. The License resource is outside Argo CD.
 
 ### 5. GatewayClass
 
@@ -124,5 +153,7 @@ An accepted class is the hand-off to configuring [BNK networks and traffic](http
 ## References and validation scope
 
 - [Argo CD Helm](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/) documents `valuesObject` and says Helm is used to “inflate charts with `helm template`”; Argo CD handles application lifecycle. [Private Helm repositories](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/#helm) documents enabling OCI and omitting the `oci://` prefix from the Argo repository URL.
+- [F5's cert-manager procedure](https://clouddocs.f5.com/bigip-next-for-kubernetes/latest/install/bnk-host-self-managed-flo/prepare-your-computer-and-cluster/install-and-configure-open-source-cert-manager.html#install-open-source-cert-manager) says to select the “latest version of cert-manager that’s compatible” and specifies `oci://quay.io/jetstack/charts/cert-manager` with `crds.enabled=true`. The [upstream Helm guide](https://cert-manager.io/docs/installation/helm/#installing-from-the-oci-registry) uses `v1.22.0`, and the [upstream release matrix](https://cert-manager.io/docs/releases/#currently-supported-releases) includes Kubernetes 1.35 in the supported and tested ranges for 1.22.
+- The [upstream webhook readiness check](https://cert-manager.io/docs/installation/kubectl/#2-optional-wait-for-cert-manager-webhook-to-be-ready) says “cmctl performs a dry-run certificate creation check against the Kubernetes cluster.”
 - [F5 release manifest](https://clouddocs.f5.com/bigip-next-for-kubernetes/latest/install/bnk-host-self-managed-flo/prepare-to-install/download-the-release-manifest-and-create-its-companion-script.html) describes it as the release bill of materials and shows chart lookup by release version and chart name. [F5 Host instance installation](https://clouddocs.f5.com/bigip-next-for-kubernetes/latest/install/bnk-host-self-managed-flo/install/install-a-cne-instance-using-flo.html#install-the-cne-instance-workloads) says FLO “automatically installs the CNE-core workloads and custom resource definitions (CRDs) if they don’t already exist.” This is why a later manual phase checks CWC and API discovery. [F5 licensing](https://clouddocs.f5.com/bigip-next-for-kubernetes/latest/install/bnk-host-self-managed-flo/install/license-your-cluster-flo.html) defines `spec.jwt`, CWC placement and the `Active` success state.
-- Offline checks with synthetic data parsed all eight emitted YAML files, verified the cross-file references and version pins, and confirmed that invalid release inputs produced no bundle. The license helper was exercised with a mock `kubectl` and a dummy JWT only. The real FAR chart, Argo hook behavior with that chart, co-location and live deployment remain unverified.
+- Run the offline renderer checks with `python3 -B 2.4.3/04-argocd/test_render.py`. They use synthetic release data and check the bootstrap scope, source pins, generated resource paths and the manual sync boundary. The real FAR chart, Argo sync on the target cluster, webhook readiness and co-location remain unverified.

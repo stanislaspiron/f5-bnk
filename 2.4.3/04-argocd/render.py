@@ -15,6 +15,9 @@ import yaml
 ROOT = Path(__file__).resolve().parent
 GIT_PATH = "2.4.3/04-argocd/rendered"
 BNK_NAMESPACE = "f5-bnk"
+CERT_MANAGER = "cert-manager"
+CERT_MANAGER_REPO = "quay.io/jetstack/charts"
+CERT_MANAGER_VERSION = "v1.22.0"
 FLO_CHART = "f5-lifecycle-operator"
 FLO_REPO = "repo.f5.com/charts"
 CERT_GEN = "utils/f5-cert-gen"
@@ -107,23 +110,52 @@ def bundle(config, lock):
         return {"repoURL": config["git_repo_url"], "targetRevision": config["git_revision"],
                 "path": f"{GIT_PATH}/{directory}"}
 
-    def application(name, source):
-        return yaml.safe_dump({
+    def application(name, source, *, namespace=BNK_NAMESPACE, sync_policy=None):
+        app = {
             "apiVersion": "argoproj.io/v1alpha1",
             "kind": "Application",
             "metadata": {"name": name, "namespace": config["argocd_namespace"]},
             "spec": {"project": config["argocd_project"], "source": source,
-                     "destination": {"name": "in-cluster", "namespace": BNK_NAMESPACE}},
-        }, sort_keys=False)
+                     "destination": {"name": "in-cluster", "namespace": namespace}},
+        }
+        if sync_policy is not None:
+            app["spec"]["syncPolicy"] = sync_policy
+        return app
+
+    def bootstrap_policy(*options):
+        return {"automated": {"prune": False, "selfHeal": True},
+                "syncOptions": ["Prune=false", "FailOnSharedResource=true", *options]}
+
+    cert_manager_source = {
+        "repoURL": CERT_MANAGER_REPO, "chart": CERT_MANAGER, "targetRevision": CERT_MANAGER_VERSION,
+        "helm": {"valuesObject": {
+            "crds": {"enabled": True},
+            "global": {"leaderElection": {"namespace": CERT_MANAGER}},
+            # The operator checks the API before applying any issuers or certificates.
+            "startupapicheck": {"enabled": False},
+        }},
+    }
+    bootstrap = [
+        application("bnk-243-namespace", git_source("00-namespace"), sync_policy=bootstrap_policy()),
+        application(CERT_MANAGER, cert_manager_source, namespace=CERT_MANAGER,
+                    sync_policy=bootstrap_policy("CreateNamespace=true", "ServerSideApply=true")),
+    ]
 
     flo_source = {"repoURL": FLO_REPO, "chart": FLO_CHART,
                   "targetRevision": lock[f"charts/{FLO_CHART}"],
                   "helm": {"valuesObject": yaml.safe_load(template("flo-values.yaml"))}}
+    manual_apps = {
+        "01-foundation": application("bnk-243-foundation", git_source("01-foundation")),
+        "02-flo": application(FLO_CHART, flo_source),
+        "03-cne-instance": application("bnk-243-cne-instance", git_source("03-cne-instance")),
+        "05-gatewayclass": application("bnk-243-gatewayclass", git_source("05-gatewayclass")),
+    }
     return {
-        "applications/01-foundation.yaml": application("bnk-243-foundation", git_source("01-foundation")),
-        "applications/02-flo.yaml": application(FLO_CHART, flo_source),
-        "applications/03-cne-instance.yaml": application("bnk-243-cne-instance", git_source("03-cne-instance")),
-        "applications/05-gatewayclass.yaml": application("bnk-243-gatewayclass", git_source("05-gatewayclass")),
+        "bootstrap.yaml": yaml.safe_dump_all(bootstrap, sort_keys=False, explicit_start=True),
+        "00-namespace/namespace.yaml": yaml.safe_dump({
+            "apiVersion": "v1", "kind": "Namespace", "metadata": {"name": BNK_NAMESPACE},
+        }, sort_keys=False),
+        **{f"applications/{name}.yaml": yaml.safe_dump(app, sort_keys=False) for name, app in manual_apps.items()},
         "01-foundation/network-attachments.yaml": template(
             "network-attachments.yaml.tmpl", external_interface=config["external_interface"],
             internal_interface=config["internal_interface"]),
