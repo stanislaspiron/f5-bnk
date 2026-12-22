@@ -44,11 +44,23 @@ k get ippools.crd.projectcalico.org -o custom-columns=NAME:.metadata.name,CIDR:.
 
 If `ServiceCIDR` is unavailable or forbidden, get the configured service range from your Kubernetes distribution or cluster administrator. If multiple ranges are listed, confirm which ranges BNK needs before proceeding: this lab template accepts only one pod CIDR and one service CIDR. Do not infer the range from one Service IP.
 
-Set the credential-free HTTPS Git URL (`.git` if required), protected branch, installed Argo namespace and new project, one pod and one service CIDR, RWX class, case-sensitive NIC names and TMM MTU.
+The template reads the Service CIDR from Kubernetes and the pod CIDR from Calico. If a query fails or returns multiple ranges, replace that line with the confirmed CIDR and rerun the block. Replace `REPLACE_WITH_HTTPS_GIT_URL` before pasting. Use a credential-free HTTPS URL and adjust the Argo namespace, storage class and case-sensitive NIC names if needed.
 
 ```bash
-cp "$guide/lab.example.json" "$work/lab.json"
-"${EDITOR:-vi}" "$work/lab.json"
+cat > "$work/lab.json" <<EOF
+{
+  "git_repo_url": "REPLACE_WITH_HTTPS_GIT_URL",
+  "git_revision": "2.4.3",
+  "argocd_namespace": "argocd",
+  "argocd_project": "bnk-lab",
+  "storage_class": "nfs",
+  "external_interface": "External",
+  "internal_interface": "Internal",
+  "pod_cidr": "$(k get ippools.crd.projectcalico.org -o jsonpath='{.items[*].spec.cidr}')",
+  "service_cidr": "$(k get servicecidrs.networking.k8s.io -o jsonpath='{.items[*].spec.cidrs[*]}')",
+  "tmm_mtu": 1500
+}
+EOF
 PYTHONPATH="$guide" python3 -B -c 'from pathlib import Path; from render import read_config; import sys; read_config(Path(sys.argv[1]))' "$work/lab.json"
 cfg() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$work/lab.json" "$1"; }
 GIT_URL=$(cfg git_repo_url)
