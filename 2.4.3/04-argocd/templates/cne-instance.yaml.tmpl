@@ -1,0 +1,53 @@
+apiVersion: k8s.f5.com/v1
+kind: CNEInstance
+metadata:
+  name: lab-bnk-gw
+  namespace: f5-bnk
+spec:
+  manifestVersion: $manifest_version
+  storageClassName: $storage_class
+  product:
+    gatewayAPI: true
+    type: BNK
+  wholeCluster: true
+  dpu:
+    enabled: false
+  telemetry:
+    loggingSubsystem:
+      enabled: true
+    metricSubsystem:
+      enabled: true
+  certificate:
+    clusterIssuer: bnk-intermediate-ca
+  deploymentSize: Large
+  registry:
+    uri: repo.f5.com
+    imagePullSecrets:
+    - name: far-pull-secret
+    imagePullPolicy: IfNotPresent
+  networkAttachments:
+  - external-net
+  - internal-net
+  dynamicRouting:
+    enabled: false
+  coreCollection:
+    enabled: false
+  advanced:
+    envDiscovery:
+      enabled: false
+      stopOnFail: true
+      runAfterSuccess: false
+    demoMode:
+      enabled: false
+    cneController:
+      env:
+      - name: TMM_DEFAULT_MTU
+        value: $tmm_mtu
+    tmm:
+      env:
+      - name: TMM_DEFAULT_MTU
+        value: $tmm_mtu
+      - name: TMM_MAPRES_ADDL_VETHS_ON_DP
+        value: "TRUE"
+      - name: TMM_K8S_ROUTES
+        value: $tmm_routes

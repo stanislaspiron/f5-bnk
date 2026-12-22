@@ -1,0 +1,12 @@
+{
+  "git_repo_url": null,
+  "git_revision": null,
+  "argocd_namespace": "argocd",
+  "argocd_project": "bnk-lab",
+  "storage_class": "nfs",
+  "external_interface": "External",
+  "internal_interface": "Internal",
+  "pod_cidr": null,
+  "service_cidr": null,
+  "tmm_mtu": 1500
+}

@@ -2,6 +2,10 @@
 
 This documentation describes how to deploy F5 BNK on Kubernetes Cluster
 
+- [BNK 2.4.3 lab guide](2.4.3/README.md) — BNK Host on self-managed Kubernetes with FLO.
+
+## Earlier lab guides (2.1.0 and 2.2.0)
+
 Minimum system requirement for Demo mode are
 - Single Node:
     16 vCPU / 48 GB RAM

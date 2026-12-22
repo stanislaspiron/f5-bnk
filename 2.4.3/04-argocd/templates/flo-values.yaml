@@ -1,0 +1,11 @@
+global:
+  imagePullSecrets:
+  - name: far-pull-secret
+  certmgr:
+    clusterIssuer: bnk-intermediate-ca
+image:
+  repository: repo.f5.com/images
+  pullPolicy: IfNotPresent
+containerPlatform: Generic
+sharedComponentNamespace: f5-bnk
+sharedDssm: true
