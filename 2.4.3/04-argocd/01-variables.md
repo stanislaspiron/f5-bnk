@@ -35,12 +35,14 @@ k get nodes -o wide
 
 Check capacity for a `Large` deployment, dSSM (at least three x86-64 workers) and two TMM NICs per eligible node. Check admission permissions, repo-server access to Git/Quay/FAR, node and FLO access to FAR, and CWC HTTPS access to F5 licensing.
 
-Get the pod/service CIDRs and DNS suffix from your cluster configuration. On kubeadm + Calico:
+Get the service CIDRs from the Kubernetes API and the pod CIDRs from Calico. The `kubeadm-config` ConfigMap is optional and is not needed here.
 
 ```bash
-k -n kube-system get cm kubeadm-config -o jsonpath='{.data.ClusterConfiguration}{"\n"}'
+k get servicecidrs.networking.k8s.io -o custom-columns='NAME:.metadata.name,CIDRS:.spec.cidrs'
 k get ippools.crd.projectcalico.org -o custom-columns=NAME:.metadata.name,CIDR:.spec.cidr
 ```
+
+If `ServiceCIDR` is unavailable or forbidden, get the configured service range from your Kubernetes distribution or cluster administrator. If multiple ranges are listed, confirm which ranges BNK needs before proceeding: this lab template accepts only one pod CIDR and one service CIDR. Do not infer the range from one Service IP.
 
 Set the credential-free HTTPS Git URL (`.git` if required), protected branch, installed Argo namespace and new project, one pod and one service CIDR, RWX class, case-sensitive NIC names and TMM MTU.
 
