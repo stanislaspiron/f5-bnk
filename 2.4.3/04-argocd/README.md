@@ -1,5 +1,82 @@
 # BNK 2.4.3 Host with Argo CD
 
+## Quick install — copy and paste
+
+Run from the repo root, one block at a time. Stop on any error. Assumes a fresh lab with Argo CD, its AppProject and repositories, Multus/macvlan and RWX storage ready. See [prerequisites](#prepare-the-cluster-and-argo-cd) for setup and existing cert-manager ownership.
+
+**1. Render** — replace the three example inputs with your edited [`lab.json`](lab.example.json), verified F5 release tag and extracted release YAML.
+
+```bash
+kubectl config current-context
+LAB_KUBE_CONTEXT=$(kubectl config current-context)
+bundle=2.4.3/04-argocd/rendered
+apps="$bundle/applications"
+
+python3 2.4.3/04-argocd/render.py \
+  --config /path/to/lab.json \
+  --manifest-version VERIFIED_2_4_3_TAG \
+  --manifest /path/to/bigip-k8s-manifest.yaml
+```
+
+**2. Bootstrap** — first make the rendered resource directories available at the Git revision in `lab.json`. The first command creates the namespace and cert-manager Applications together.
+
+```bash
+kubectl apply -f "$bundle/bootstrap.yaml" &&
+argocd app wait bnk-243-namespace --sync --health --timeout 300 &&
+argocd app wait cert-manager --sync --health --timeout 300 &&
+cmctl check api --wait=5m
+```
+
+**3. Foundation** — create the [lab CA](../03-bnk/06-certificate-autority.md) first.
+
+```bash
+kubectl wait --for=condition=Ready clusterissuer/bnk-intermediate-ca --timeout=120s &&
+kubectl wait --for=condition=Established crd/network-attachment-definitions.k8s.cni.cncf.io --timeout=120s &&
+kubectl apply -f "$apps/01-foundation.yaml" &&
+argocd app sync bnk-243-foundation &&
+kubectl -n f5-bnk wait --for=condition=Ready certificate/external-otelsvr \
+  certificate/external-f5ingotelsvr --timeout=300s
+```
+
+**4. FLO** — configure the FAR chart repository and [pull Secret](../03-bnk/07-far.md) first.
+
+```bash
+kubectl -n f5-bnk get secret far-pull-secret -o name &&
+kubectl apply -f "$apps/02-flo.yaml" &&
+argocd app sync f5-lifecycle-operator &&
+kubectl -n f5-bnk rollout status deployment/f5-lifecycle-operator --timeout=300s &&
+kubectl wait --for=condition=Established crd/cneinstances.k8s.f5.com --timeout=300s
+```
+
+**5. CNE instance** — create the [CWC TLS Secrets](../03-bnk/10-cwc-certificates.md) first. Check workload and PVC readiness before licensing.
+
+```bash
+kubectl -n f5-bnk get secret cwc-license-certs cwc-license-client-certs -o name &&
+kubectl apply -f "$apps/03-cne-instance.yaml" &&
+argocd app sync bnk-243-cne-instance &&
+kubectl -n f5-bnk get deploy,sts,ds,pods,pvc,jobs &&
+kubectl wait --for=condition=Established crd/licenses.k8s.f5net.com --timeout=300s &&
+kubectl -n f5-bnk get endpointslices -l kubernetes.io/service-name=f5-spk-cwc
+```
+
+**6. License** — generate the [local YAML](../03-bnk/12a-licensing.md). Keep it out of Git and `rendered/`. Continue when `STATE` is `Active`.
+
+```bash
+kubectl --context "$LAB_KUBE_CONTEXT" -n f5-bnk create -f f5-cne-cluster-license.yaml &&
+kubectl --context "$LAB_KUBE_CONTEXT" -n f5-bnk get license.k8s.f5net.com f5-cne-cluster-license --watch
+```
+
+**7. GatewayClass**
+
+```bash
+kubectl wait --for=condition=Established crd/gatewayclasses.gateway.networking.k8s.io --timeout=300s &&
+kubectl apply -f "$apps/05-gatewayclass.yaml" &&
+argocd app sync bnk-243-gatewayclass &&
+kubectl wait --for=condition=Accepted gatewayclass/f5-gateway-class --timeout=300s
+```
+
+## Reference and troubleshooting
+
 This workflow is for a fresh BNK install on the existing lab cluster. One `kubectl apply` starts Argo CD autosync for the `f5-bnk` namespace and cert-manager in its own `cert-manager` namespace. FLO, the CNE core and `lab-bnk-gw` all use `f5-bnk`. This is the [lab layout](../03-bnk/02-namespaces.md): F5's clean-install example uses separate core and instance namespaces, and co-location is unverified for 2.4.3. The workflow does not adopt an existing Helm release or migrate an existing BNK install.
 
 The namespace Application owns the `f5-bnk` Namespace; the cert-manager Application installs the cert-manager chart and its CRDs. These are the only Applications with **automated sync, with self-heal and without prune**. Foundation (Multus attachments and OpenTelemetry Certificates), FLO, CNE instance and GatewayClass remain on **manual sync without prune**. FLO owns the CNE core and instance workloads it creates, and cert-manager writes the resulting TLS Secrets. An Argo sync can finish before FLO has reconciled a custom resource or the APIs it installs are ready.
