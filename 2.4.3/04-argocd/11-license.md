@@ -9,6 +9,10 @@ Create the License once from private local YAML. Paste the MyF5 JWT at the hidde
   trap 'rm -f -- "$license_yaml"' EXIT
   IFS= read -r -s -p 'MyF5 license JWT (input hidden): ' jwt </dev/tty
   printf '\n'
+  if ! [[ $jwt =~ ^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$ ]]; then
+    printf 'Expected a signed JWT.\n' >&2
+    exit 1
+  fi
   cat > "$license_yaml" <<EOF
 apiVersion: k8s.f5net.com/v1
 kind: License
@@ -20,7 +24,10 @@ spec:
   jwt: "${jwt}"
 EOF
   unset jwt
-  k -n f5-bnk create -f "$license_yaml"
+  if ! k -n f5-bnk create -f "$license_yaml" >/dev/null 2>&1; then
+    printf 'License creation failed. Check API discovery, permissions and whether the License already exists.\n' >&2
+    exit 1
+  fi
 )
 ```
 

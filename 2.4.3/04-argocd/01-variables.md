@@ -9,43 +9,34 @@ bash --noprofile --norc
 ```bash
 set +x
 set -euo pipefail
-for cmd in kubectl argocd helm cmctl python3 git tar make openssl base64 curl diff; do command -v "$cmd"; done
+for cmd in kubectl helm cmctl python3 git tar make openssl base64 curl diff; do command -v "$cmd"; done
 python3 -c 'import yaml'  # PyYAML is required; activate a venv outside the checkout if needed.
 guide=2.4.3/04-argocd
 bundle="$guide/rendered"
-apps="$bundle/applications"
 work=$(mktemp -d /tmp/bnk-243.XXXXXXXX)
 chmod 700 "$work"
 printf 'Private working directory: %s\n' "$work"
-kubectl config get-contexts
+LAB_KUBE_CONTEXT=$(kubectl config current-context)
+printf 'Current kubectl context: %s\n' "$LAB_KUBE_CONTEXT"
+kubectl --context "$LAB_KUBE_CONTEXT" cluster-info
 ```
+
+Confirm this is the cluster where Argo CD runs and where BNK will be installed. If not, select the right context with `kubectl config use-context` and rerun the block. Argo CD deploys to its local cluster (`in-cluster`); do not register a second cluster.
 
 ```bash
 {
-  read -r -p 'Kubernetes lab context: ' LAB_KUBE_CONTEXT
-  read -r -p 'Argo CD server (host[:port], TLS): ' ARGO_SERVER
   read -r -p 'Cluster DNS suffix (e.g. cluster.local): ' CLUSTER_DOMAIN
   read -r -p 'Approved BusyBox-compatible test image (sh, ip, nslookup): ' TEST_IMAGE
 }
-: "${LAB_KUBE_CONTEXT:?}" "${ARGO_SERVER:?}" "${CLUSTER_DOMAIN:?}" "${TEST_IMAGE:?}"
+: "${LAB_KUBE_CONTEXT:?}" "${CLUSTER_DOMAIN:?}" "${TEST_IMAGE:?}"
 k() { kubectl --context "$LAB_KUBE_CONTEXT" "$@"; }
-a() { argocd --argocd-context bnk-243-lab "$@"; }
-```
-
-Add `--sso` to login for SSO and `--grpc-web` if required by the ingress.
-
-```bash
-argocd login "$ARGO_SERVER" --name bnk-243-lab
-a version
-a cluster list
 helm version
-k config view --minify -o jsonpath='{.clusters[0].cluster.server}{"\n"}'
 KUBE_VERSION=$(k version -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])')
 [[ "$KUBE_VERSION" == v1.35.* ]]
 k get nodes -o wide
 ```
 
-Confirm Argo's `in-cluster` is the selected cluster. Check capacity for a `Large` deployment, dSSM (at least three x86-64 workers) and two TMM NICs per eligible node. Check admission permissions, repo-server access to Git/Quay/FAR, node and FLO access to FAR, and CWC HTTPS access to F5 licensing.
+Check capacity for a `Large` deployment, dSSM (at least three x86-64 workers) and two TMM NICs per eligible node. Check admission permissions, repo-server access to Git/Quay/FAR, node and FLO access to FAR, and CWC HTTPS access to F5 licensing.
 
 Get the pod/service CIDRs and DNS suffix from your cluster configuration. On kubeadm + Calico:
 

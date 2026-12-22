@@ -110,21 +110,18 @@ def bundle(config, lock):
         return {"repoURL": config["git_repo_url"], "targetRevision": config["git_revision"],
                 "path": f"{GIT_PATH}/{directory}"}
 
-    def application(name, source, *, namespace=BNK_NAMESPACE, sync_policy=None):
-        app = {
+    def application(name, source, *, namespace=BNK_NAMESPACE, sync_options=()):
+        return {
             "apiVersion": "argoproj.io/v1alpha1",
             "kind": "Application",
             "metadata": {"name": name, "namespace": config["argocd_namespace"]},
-            "spec": {"project": config["argocd_project"], "source": source,
-                     "destination": {"name": "in-cluster", "namespace": namespace}},
+            "spec": {
+                "project": config["argocd_project"], "source": source,
+                "destination": {"name": "in-cluster", "namespace": namespace},
+                "syncPolicy": {"automated": {"prune": False, "selfHeal": True},
+                               "syncOptions": ["FailOnSharedResource=true", *sync_options]},
+            },
         }
-        if sync_policy is not None:
-            app["spec"]["syncPolicy"] = sync_policy
-        return app
-
-    def bootstrap_policy(*options):
-        return {"automated": {"prune": False, "selfHeal": True},
-                "syncOptions": ["Prune=false", "FailOnSharedResource=true", *options]}
 
     cert_manager_source = {
         "repoURL": CERT_MANAGER_REPO, "chart": CERT_MANAGER, "targetRevision": CERT_MANAGER_VERSION,
@@ -136,15 +133,15 @@ def bundle(config, lock):
         }},
     }
     bootstrap = [
-        application("bnk-243-namespace", git_source("00-namespace"), sync_policy=bootstrap_policy()),
+        application("bnk-243-namespace", git_source("00-namespace")),
         application(CERT_MANAGER, cert_manager_source, namespace=CERT_MANAGER,
-                    sync_policy=bootstrap_policy("CreateNamespace=true", "ServerSideApply=true")),
+                    sync_options=("CreateNamespace=true", "ServerSideApply=true")),
     ]
 
     flo_source = {"repoURL": FLO_REPO, "chart": FLO_CHART,
                   "targetRevision": lock[f"charts/{FLO_CHART}"],
                   "helm": {"valuesObject": yaml.safe_load(template("flo-values.yaml"))}}
-    manual_apps = {
+    phase_apps = {
         "01-foundation": application("bnk-243-foundation", git_source("01-foundation")),
         "02-flo": application(FLO_CHART, flo_source),
         "03-cne-instance": application("bnk-243-cne-instance", git_source("03-cne-instance")),
@@ -155,7 +152,7 @@ def bundle(config, lock):
         "00-namespace/namespace.yaml": yaml.safe_dump({
             "apiVersion": "v1", "kind": "Namespace", "metadata": {"name": BNK_NAMESPACE},
         }, sort_keys=False),
-        **{f"applications/{name}.yaml": yaml.safe_dump(app, sort_keys=False) for name, app in manual_apps.items()},
+        **{f"applications/{name}.yaml": yaml.safe_dump(app, sort_keys=False) for name, app in phase_apps.items()},
         "01-foundation/network-attachments.yaml": template(
             "network-attachments.yaml.tmpl", external_interface=config["external_interface"],
             internal_interface=config["internal_interface"]),

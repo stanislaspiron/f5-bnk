@@ -1,8 +1,10 @@
 # 10 — CNE instance and CWC readiness
 
+Create the CNE Application after FLO is ready and both CWC TLS Secrets exist.
+
 ```bash
-k apply -f "$apps/03-cne-instance.yaml"
-a app sync bnk-243-cne-instance
+k -n "$ARGO_NS" create -f "$apps/03-cne-instance.yaml" -o yaml > "$work/cne-created.yaml"
+wait_apps "$work/cne-created.yaml"
 k wait --for=create crd/licenses.k8s.f5net.com --timeout=600s
 k wait --for=condition=Established crd/licenses.k8s.f5net.com --timeout=300s
 k explain license --api-version=k8s.f5net.com/v1

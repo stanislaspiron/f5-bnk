@@ -1,6 +1,8 @@
 # BNK 2.4.3 (Host) with Argo CD
 
-Start with an existing self-managed Kubernetes 1.35 cluster and working Argo CD. Run these steps in order for a clean, connected `f5-bnk` lab.
+Start with an existing self-managed Kubernetes 1.35 cluster and working Argo CD. Use the Kubernetes API for Argo CD configuration and status. All Applications deploy to Argo CD's local cluster (`in-cluster`). Run these steps in order for a clean, connected `f5-bnk` lab.
+
+Create both bootstrap Applications together, then create each later Application only after the preceding readiness checks pass. Once created, Applications continue to autosync and self-heal drift at their pinned Git commit or chart version. Publishing another commit to the branch does not advance those pins. Automatic pruning is disabled: removing a manifest from a source does not automatically delete the live resource.
 
 1. [Variables and cluster checks](01-variables.md)
 2. [Worker networking and Multus](02-networking.md)

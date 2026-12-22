@@ -1,6 +1,6 @@
 # 05 — Argo CD project and repositories
 
-Limit the project to the listed sources and destinations. Check the explicit GroupKinds against the reviewed FLO preview; restrict project edits and syncs to authorized operators.
+Limit the AppProject to the listed sources and namespaces on Argo CD's local Kubernetes cluster. Check the explicit GroupKinds against the reviewed FLO preview; restrict edits to authorized operators.
 
 ```bash
 cat > "$work/appproject.yaml" <<EOF
@@ -31,8 +31,8 @@ spec:
   - {group: k8s.f5net.com, kind: License}
 EOF
 "${EDITOR:-vi}" "$work/appproject.yaml"
-k create -f "$work/appproject.yaml"
-a proj get "$ARGO_PROJECT"
+k -n "$ARGO_NS" create -f "$work/appproject.yaml"
+k -n "$ARGO_NS" get appprojects.argoproj.io "$ARGO_PROJECT"
 ```
 
 Check Kubernetes permissions as the actual Argo application controller service account (requires impersonation rights).
@@ -44,38 +44,57 @@ k auth can-i patch customresourcedefinitions.apiextensions.k8s.io --as "$control
 k auth can-i create clusterrolebindings.rbac.authorization.k8s.io --as "$controller"
 k auth can-i create deployments.apps -n f5-bnk --as "$controller"
 k auth can-i create deployments.apps -n cert-manager --as "$controller"
-a repo list
 ```
 
-Reuse exact URLs already available to this project. For private Git with no matching credential template, use **Argo CD → Settings → Repositories → Connect Repo → VIA HTTPS**, type `git`, URL `$GIT_URL`, project `$ARGO_PROJECT`, and read-only Git credentials. Import the Git server's private CA into Argo if needed. For public Git or an existing credential template, register Git with:
+Reuse repository Secrets already available to this project for the exact source URLs. List Secret names and types without dumping their data:
 
 ```bash
-a repo add "$GIT_URL" --type git --project "$ARGO_PROJECT"
+k -n "$ARGO_NS" get secrets -l 'argocd.argoproj.io/secret-type in (repository,repo-creds)' --show-labels
+create_repo_secret() {
+  k -n "$ARGO_NS" create secret generic "$@" --from-literal=project="$ARGO_PROJECT" --dry-run=client -o yaml |
+    k label --local -f - argocd.argoproj.io/secret-type=repository -o yaml |
+    k -n "$ARGO_NS" create -f -
+}
 ```
 
-Register each missing Helm OCI source. These URLs omit `oci://`.
+For public Git or an existing matching credential template, no Git credential Secret is needed. For private HTTPS Git without usable credentials, create the Secret below using read-only credentials. If the Git server uses a private CA, have the Argo CD owner add its PEM certificate under the Git hostname in `argocd-tls-certs-cm` before bootstrap.
 
 ```bash
-a repo add quay.io/jetstack/charts --type helm --enable-oci --name jetstack-oci --project "$ARGO_PROJECT"
+(
+  umask 077
+  git_creds=$(mktemp -d "$work/git-creds.XXXXXXXX")
+  trap 'rm -r -- "$git_creds"' EXIT
+  IFS= read -r -s -p 'Read-only Git HTTPS username (hidden): ' git_user </dev/tty
+  printf '\n'
+  IFS= read -r -s -p 'Read-only Git HTTPS token (hidden): ' git_token </dev/tty
+  printf '\n'
+  : "${git_user:?}" "${git_token:?}"
+  printf '%s' "$git_user" > "$git_creds/username"
+  printf '%s' "$git_token" > "$git_creds/password"
+  unset git_user git_token
+  create_repo_secret bnk-243-git --from-literal=type=git --from-literal=url="$GIT_URL" \
+    --from-file="username=$git_creds/username" --from-file="password=$git_creds/password"
+)
+```
+
+Register each missing Helm OCI source, omitting `oci://`. Quay does not need credentials; FAR uses the key from step 04. Secret manifests flow directly to the Kubernetes API; only the private working directory holds temporary credential files.
+
+```bash
+create_repo_secret bnk-243-jetstack-oci --from-literal=type=helm \
+  --from-literal=name=bnk-243-jetstack --from-literal=url=quay.io/jetstack/charts --from-literal=enableOCI=true
 ```
 
 ```bash
 (
   umask 077
-  printf '%s' "$(<"$work/cne_pull_64.json")" > "$work/far-password"
-  k -n "$ARGO_NS" create secret generic bnk-243-far-helm \
+  far_password=$(mktemp "$work/far-password.XXXXXXXX")
+  trap 'rm -f -- "$far_password"' EXIT
+  printf '%s' "$(<"$work/cne_pull_64.json")" > "$far_password"
+  create_repo_secret bnk-243-far-helm \
     --from-literal=type=helm --from-literal=name=bnk-243-far --from-literal=enableOCI=true \
-    --from-literal=url=repo.f5.com/charts --from-literal=project="$ARGO_PROJECT" \
-    --from-literal=username=_json_key_base64 --from-file="password=$work/far-password" \
-    --dry-run=client -o yaml |
-    k label --local -f - argocd.argoproj.io/secret-type=repository -o yaml |
-    k create -f -
-  rm "$work/far-password"
+    --from-literal=url=repo.f5.com/charts --from-literal=username=_json_key_base64 \
+    --from-file="password=$far_password"
 )
 ```
 
-Check repository connection status before continuing:
-
-```bash
-a repo list
-```
+Secret existence only confirms registration. Successful Application reconciliation in steps 07–09 checks Argo CD's actual access to Git, Quay and FAR as each source is first used.

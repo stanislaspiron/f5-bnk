@@ -1,19 +1,10 @@
 # 09 — FLO and CWC TLS Secrets
 
-Check Argo's FLO preview for unapproved kinds or namespaces, resource ownership conflicts and hooks.
+After foundation passes, confirm the pinned FLO chart and values match the [local Helm preview](04-f5-artifacts.md). Review resource ownership conflicts before creating the FLO Application. Use the Deployment name from the preview if different. Require a ready rollout and the `CNEInstance` API before proceeding.
 
 ```bash
-k apply -f "$apps/02-flo.yaml"
-a app get f5-lifecycle-operator --hard-refresh
-a app manifests f5-lifecycle-operator > "$work/flo-argo-preview.yaml"
-test -s "$work/flo-argo-preview.yaml"
-"${EDITOR:-vi}" "$work/flo-argo-preview.yaml"
-```
-
-Sync without prune. Use the Deployment name from the preview if different. Require the `CNEInstance` API before proceeding.
-
-```bash
-a app sync f5-lifecycle-operator
+k -n "$ARGO_NS" create -f "$apps/02-flo.yaml" -o yaml > "$work/flo-created.yaml"
+wait_apps "$work/flo-created.yaml"
 k -n f5-bnk rollout status deployment/f5-lifecycle-operator --timeout=300s
 k wait --for=create crd/cneinstances.k8s.f5.com --timeout=300s
 k wait --for=condition=Established crd/cneinstances.k8s.f5.com --timeout=300s

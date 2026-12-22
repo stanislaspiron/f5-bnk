@@ -3,7 +3,7 @@
 Create the lab CA unless an approved `bnk-intermediate-ca` ClusterIssuer already exists.
 
 ```bash
-k apply -f - <<EOF
+k create -f - <<EOF
 apiVersion: cert-manager.io/v1
 kind: ClusterIssuer
 metadata:
@@ -34,13 +34,13 @@ k wait --for=condition=Ready clusterissuer/bnk-root-ca --timeout=120s
 k -n "$CERT_RESOURCE_NS" wait --for=condition=Ready certificate/bnk-intermediate-ca --timeout=300s
 ```
 
-Sync the attachments and OpenTelemetry certificates.
+After the CA and Multus API are ready, create the Application for attachments and OpenTelemetry certificates.
 
 ```bash
 k wait --for=condition=Ready clusterissuer/bnk-intermediate-ca --timeout=120s
 k wait --for=condition=Established crd/network-attachment-definitions.k8s.cni.cncf.io --timeout=120s
-k apply -f "$apps/01-foundation.yaml"
-a app sync bnk-243-foundation
+k -n "$ARGO_NS" create -f "$apps/01-foundation.yaml" -o yaml > "$work/foundation-created.yaml"
+wait_apps "$work/foundation-created.yaml"
 k -n f5-bnk get network-attachment-definitions external-net internal-net
 k -n f5-bnk wait --for=condition=Ready certificate/external-otelsvr \
   certificate/external-f5ingotelsvr --timeout=300s

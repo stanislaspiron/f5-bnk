@@ -38,10 +38,10 @@ FLO_VERSION=$(chart_version charts/f5-lifecycle-operator)
 CERT_GEN_VERSION=$(chart_version utils/f5-cert-gen)
 ```
 
-Confirm the repo-server supports Helm OCI and `helm.valuesObject`. Review FLO's `Generic` platform, `sharedComponentNamespace`, issuer, pull Secret, cluster-scoped kinds, explicit namespaces and hooks before granting access.
+Confirm the installed Argo CD release supports Helm OCI and check its Application schema for `helm.valuesObject`. Review FLO's `Generic` platform, `sharedComponentNamespace`, issuer, pull Secret, cluster-scoped kinds, explicit namespaces and hooks before granting access.
 
 ```bash
-k -n "$ARGO_NS" exec deploy/argocd-repo-server -- helm version
+k explain applications.spec.source.helm.valuesObject --api-version=argoproj.io/v1alpha1
 helm show values oci://repo.f5.com/charts/f5-lifecycle-operator \
   --version "$FLO_VERSION" > "$work/flo-upstream-values.yaml"
 helm template f5-lifecycle-operator oci://repo.f5.com/charts/f5-lifecycle-operator \
