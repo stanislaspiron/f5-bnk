@@ -24,11 +24,8 @@ kubectl --context "$LAB_KUBE_CONTEXT" cluster-info
 Confirm this is the cluster where Argo CD runs and where BNK will be installed. If not, select the right context with `kubectl config use-context` and rerun the block. Argo CD deploys to its local cluster (`in-cluster`); do not register a second cluster.
 
 ```bash
-{
-  read -r -p 'Cluster DNS suffix (e.g. cluster.local): ' CLUSTER_DOMAIN
-  read -r -p 'Approved BusyBox-compatible test image (sh, ip, nslookup): ' TEST_IMAGE
-}
-: "${LAB_KUBE_CONTEXT:?}" "${CLUSTER_DOMAIN:?}" "${TEST_IMAGE:?}"
+CLUSTER_DOMAIN=${CLUSTER_DOMAIN:-cluster.local}
+: "${LAB_KUBE_CONTEXT:?}" "${CLUSTER_DOMAIN:?}"
 k() { kubectl --context "$LAB_KUBE_CONTEXT" "$@"; }
 helm version
 KUBE_VERSION=$(k version -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])')

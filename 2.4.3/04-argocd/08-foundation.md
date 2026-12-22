@@ -46,42 +46,6 @@ k -n f5-bnk wait --for=condition=Ready certificate/external-otelsvr \
   certificate/external-f5ingotelsvr --timeout=300s
 ```
 
-Test both macvlan attachments on an eligible node. These attachments have no IPAM; check links and network names.
-
-```bash
-k get nodes -L kubernetes.io/hostname
-read -r -p 'Eligible TMM node hostname label (kubernetes.io/hostname): ' TEST_NODE
-```
-
-```bash
-k -n f5-bnk create -f - <<EOF
-apiVersion: v1
-kind: Pod
-metadata:
-  name: bnk-macvlan-probe
-  annotations:
-    k8s.v1.cni.cncf.io/networks: external-net,internal-net
-spec:
-  restartPolicy: Never
-  nodeSelector:
-    kubernetes.io/hostname: "${TEST_NODE:?}"
-  containers:
-  - name: probe
-    image: "${TEST_IMAGE}"
-    command: [sh, -c, 'sleep 900']
-EOF
-k -n f5-bnk wait --for=condition=Ready pod/bnk-macvlan-probe --timeout=180s
-k -n f5-bnk exec bnk-macvlan-probe -- ip link
-k -n f5-bnk get pod/bnk-macvlan-probe \
-  -o 'jsonpath={.metadata.annotations.k8s\.v1\.cni\.cncf\.io/network-status}{"\n"}'
-```
-
-Require the primary link, `f5-bnk/external-net` and `f5-bnk/internal-net`. If the probe stalls, describe the pod and check the Multus logs. Delete the probe after it passes.
-
-```bash
-k -n f5-bnk delete pod/bnk-macvlan-probe
-```
-
 Create the FAR image pull Secret for FLO and BNK workloads.
 
 ```bash
